@@ -13,17 +13,17 @@ final class CreatureWorld {
         scene.background.contents = UIColor.clear
 
         let camera = SCNCamera()
-        camera.fieldOfView = 62
+        camera.fieldOfView = 48
         camera.projectionDirection = .vertical
         camera.zNear = 0.01
         camera.zFar = 10
         cameraNode.camera = camera
-        cameraNode.simdPosition = SIMD3(0, 0.3, 0.85)
+        cameraNode.simdPosition = SIMD3(0, 0.28, 0.85)
         cameraNode.simdLook(at: SIMD3(0, 0.06, 0))
         scene.rootNode.addChildNode(cameraNode)
 
         // Pavimento che mostra solo l'ombra
-        let floor = SCNPlane(width: 3, height: 3)
+        let floor = SCNPlane(width: 4, height: 4)
         let floorMaterial = SCNMaterial()
         floorMaterial.lightingModel = .shadowOnly
         floor.materials = [floorMaterial]
@@ -56,5 +56,7 @@ final class CreatureWorld {
 
         scene.rootNode.addChildNode(creature.root)
         creature.defaultLook = cameraNode.simdPosition
+        // In orizzontale c'è più spazio ai lati
+        creature.bounds = (minX: -0.38, maxX: 0.38, minZ: -0.25, maxZ: 0.15)
     }
 }
