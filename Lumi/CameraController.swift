@@ -1,8 +1,9 @@
 import AVFoundation
 
-/// Fotocamera frontale in verticale e a specchio, come lo schermo di EyePet.
+/// Fotocamera frontale a specchio, come lo schermo di EyePet. Si gioca in orizzontale.
 final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
+    private(set) var device: AVCaptureDevice?
     private let output = AVCaptureVideoDataOutput()
     private let sessionQueue = DispatchQueue(label: "lumi.camera.session")
     private let frameQueue = DispatchQueue(label: "lumi.camera.frames")
@@ -21,6 +22,7 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
             throw CameraError.noFrontCamera
         }
+        self.device = device
         let input = try AVCaptureDeviceInput(device: device)
         if session.canAddInput(input) { session.addInput(input) }
 
@@ -32,15 +34,21 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         if session.canAddOutput(output) { session.addOutput(output) }
 
         // I fotogrammi analizzati devono essere identici all'immagine a schermo:
-        // verticali e specchiati.
+        // stessa rotazione (impostata da setFrameRotation) e specchiati.
         if let connection = output.connection(with: .video) {
-            if connection.isVideoRotationAngleSupported(90) {
-                connection.videoRotationAngle = 90
-            }
             if connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = true
             }
+        }
+    }
+
+    /// Ruota i fotogrammi analizzati come l'anteprima, così mano e schermo coincidono.
+    func setFrameRotation(_ angle: CGFloat) {
+        sessionQueue.async { [output] in
+            guard let connection = output.connection(with: .video),
+                  connection.isVideoRotationAngleSupported(angle) else { return }
+            connection.videoRotationAngle = angle
         }
     }
 
