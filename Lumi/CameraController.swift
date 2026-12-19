@@ -11,13 +11,20 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     /// Chiamato per ogni fotogramma, sulla coda dei fotogrammi.
     var onFrame: ((CMSampleBuffer) -> Void)?
 
+    /// Angolo di ripresa orizzontale reale della fotocamera, in gradi.
+    var horizontalFieldOfView: Float {
+        device?.activeFormat.videoFieldOfView ?? 65
+    }
+
     enum CameraError: Error { case noFrontCamera }
 
     func configure() throws {
+        // Niente inquadratura automatica (Center Stage): ritaglia e ingrandisce l'immagine.
+        AVCaptureDevice.centerStageControlMode = .app
+        AVCaptureDevice.isCenterStageEnabled = false
+
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-
-        session.sessionPreset = .hd1280x720
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
             throw CameraError.noFrontCamera
@@ -25,6 +32,8 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         self.device = device
         let input = try AVCaptureDeviceInput(device: device)
         if session.canAddInput(input) { session.addInput(input) }
+
+        useWidestFormat(device)
 
         output.alwaysDiscardsLateVideoFrames = true
         output.videoSettings = [
@@ -40,6 +49,40 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = true
             }
+        }
+    }
+
+    /// Sceglie il formato 16:9 con l'angolo di ripresa più ampio, senza superare il Full HD.
+    private func useWidestFormat(_ device: AVCaptureDevice) {
+        func size(_ f: AVCaptureDevice.Format) -> CMVideoDimensions {
+            CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        }
+        let candidates = device.formats.filter { f in
+            let d = size(f)
+            let ratio = Double(d.width) / Double(max(1, d.height))
+            return d.width >= 1280 && d.width <= 1920
+                && abs(ratio - 16.0 / 9.0) < 0.02
+                && f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 30 }
+        }
+        let best = candidates.max { a, b in
+            if abs(a.videoFieldOfView - b.videoFieldOfView) > 0.5 {
+                return a.videoFieldOfView < b.videoFieldOfView
+            }
+            return size(a).width > size(b).width   // a parità di angolo, il più leggero
+        }
+
+        do {
+            try device.lockForConfiguration()
+            if let best {
+                session.sessionPreset = .inputPriority
+                device.activeFormat = best
+            } else {
+                session.sessionPreset = .hd1280x720
+            }
+            device.videoZoomFactor = device.minAvailableVideoZoomFactor
+            device.unlockForConfiguration()
+        } catch {
+            session.sessionPreset = .hd1280x720
         }
     }
 
