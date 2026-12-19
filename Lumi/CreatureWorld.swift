@@ -14,7 +14,7 @@ final class CreatureWorld {
 
     private(set) var isPlaced = false
 
-    /// Distanza a cui compare Lumì lungo il punto toccato, in metri.
+    /// Distanza a cui compare Lumì lungo il punto toccato, in metri (se la profondità non è disponibile).
     private let placementDistance: Float = 1.0
 
     init() {
@@ -104,15 +104,29 @@ final class CreatureWorld {
 
     var floorHeight: Float { floorNode.simdPosition.y }
 
+    /// Distanza di Lumì dalla fotocamera lungo l'asse di ripresa (per capire cosa lo copre).
+    var creatureDepth: Float {
+        guard isPlaced else { return .infinity }
+        let center = creature.root.simdWorldPosition + SIMD3<Float>(0, 0.08, 0)
+        return -cameraNode.simdConvertPosition(center, from: nil).z
+    }
+
     /// Fissa il pavimento passando per il punto toccato e ci mette Lumì.
     /// `direction` è la direzione (nel mondo) del raggio che parte dalla fotocamera.
+    /// `measuredDepth` è la profondità reale misurata in quel punto (TrueDepth), se disponibile.
     /// Restituisce false se il punto è sopra l'orizzonte (non può essere pavimento).
     @discardableResult
-    func place(alongRay direction: SIMD3<Float>) -> Bool {
+    func place(alongRay direction: SIMD3<Float>, measuredDepth: Float? = nil) -> Bool {
         let dir = simd_normalize(direction)
         guard dir.y < -0.05 else { return false }
 
-        let p = dir * placementDistance
+        var distance = placementDistance
+        if let depth = measuredDepth {
+            // La profondità è misurata lungo l'asse di ripresa: la riporto lungo il raggio
+            let along = simd_dot(dir, cameraNode.simdWorldFront)
+            if along > 0.2 { distance = min(4, max(0.3, depth / along)) }
+        }
+        let p = dir * distance
         floorNode.simdPosition = SIMD3(0, p.y, 0)
         creature.root.simdPosition = SIMD3(p.x, 0, p.z)
         creature.bounds = (minX: p.x - 0.45, maxX: p.x + 0.45, minZ: p.z - 0.35, maxZ: p.z + 0.25)
