@@ -1,0 +1,32 @@
+name: Lumi
+options:
+  bundleIdPrefix: com.novaproject
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Lumi:
+    type: application
+    platform: iOS
+    sources:
+      - path: Lumi
+    info:
+      path: Lumi/Info.plist
+      properties:
+        CFBundleDisplayName: Lumì
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        NSCameraUsageDescription: Lumì ha bisogno della fotocamera per vederti e giocare con te.
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.novaproject.lumi
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
