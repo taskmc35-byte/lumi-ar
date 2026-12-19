@@ -123,19 +123,19 @@ final class CreatureWorld {
 
     /// Fissa il pavimento passando per il punto toccato e ci mette Lumì.
     /// `direction` è la direzione (nel mondo) del raggio che parte dalla fotocamera.
-    /// `measuredDepth` è la profondità reale misurata in quel punto (TrueDepth), se disponibile.
+    /// `measuredFloorHeight` è l'altezza del pavimento misurata dal sensore TrueDepth, se disponibile.
     /// Restituisce la distanza a cui è stato messo Lumì, oppure nil se il punto è sopra
     /// l'orizzonte (non può essere pavimento).
     @discardableResult
-    func place(alongRay direction: SIMD3<Float>, measuredDepth: Float? = nil) -> Float? {
+    func place(alongRay direction: SIMD3<Float>, measuredFloorHeight: Float? = nil) -> Float? {
         let dir = simd_normalize(direction)
         guard dir.y < -0.05 else { return nil }
 
         var distance = placementDistance
-        if let depth = measuredDepth {
-            // La profondità è misurata lungo l'asse di ripresa: la riporto lungo il raggio
-            let along = simd_dot(dir, cameraNode.simdWorldFront)
-            if along > 0.2, placementRange.contains(depth / along) { distance = depth / along }
+        if let floorY = measuredFloorHeight, floorY < -0.02 {
+            // Il pavimento misurato dal sensore: Lumì va dove il raggio lo tocca
+            let t = floorY / dir.y
+            if placementRange.contains(t) { distance = t }
         }
         let p = dir * distance
         floorNode.simdPosition = SIMD3(0, p.y, 0)
@@ -154,6 +154,20 @@ final class CreatureWorld {
 
         isPlaced = true
         return distance
+    }
+
+    /// Corregge piano piano l'altezza del pavimento con quella misurata sotto Lumì,
+    /// così resta appoggiato anche se il telefono si sposta un poco.
+    func refineFloor(measuredHeight: Float) {
+        guard isPlaced else { return }
+        let current = floorNode.simdPosition.y
+        guard abs(measuredHeight - current) < 0.08 else { return }   // valori strani: ignoro
+        floorNode.simdPosition.y = current + (measuredHeight - current) * 0.25
+    }
+
+    /// Punto del pavimento (coordinate del pavimento) → coordinate del mondo.
+    func worldPoint(fromFloor p: SIMD3<Float>) -> SIMD3<Float> {
+        floorNode.simdConvertPosition(p, to: nil)
     }
 
     /// Piccola onda sul pavimento nel punto in cui si batte la mano.
