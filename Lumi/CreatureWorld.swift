@@ -129,7 +129,7 @@ final class CreatureWorld {
         let p = dir * distance
         floorNode.simdPosition = SIMD3(0, p.y, 0)
         creature.root.simdPosition = SIMD3(p.x, 0, p.z)
-        creature.bounds = (minX: p.x - 0.45, maxX: p.x + 0.45, minZ: p.z - 0.35, maxZ: p.z + 0.25)
+        creature.bounds = (minX: p.x - 0.8, maxX: p.x + 0.8, minZ: p.z - 0.6, maxZ: p.z + 0.4)
         creature.root.isHidden = false
         creature.hop()
 
@@ -138,6 +138,28 @@ final class CreatureWorld {
 
         isPlaced = true
         return true
+    }
+
+    /// Piccola onda sul pavimento nel punto in cui si batte la mano.
+    func showPat(at floorPoint: SIMD3<Float>) {
+        let ring = SCNTorus(ringRadius: 0.035, pipeRadius: 0.004)
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = UIColor(red: 0.6, green: 1, blue: 0.95, alpha: 1)
+        ring.materials = [material]
+        let node = SCNNode(geometry: ring)
+        node.simdPosition = SIMD3(floorPoint.x, 0.004, floorPoint.z)
+        floorNode.addChildNode(node)
+        node.runAction(.sequence([
+            .group([.scale(to: 3.5, duration: 0.6), .fadeOut(duration: 0.6)]),
+            .removeFromParentNode()
+        ]))
+    }
+
+    /// Distanza dalla fotocamera (lungo l'asse di ripresa) di un punto del pavimento.
+    func depthOf(floorPoint: SIMD3<Float>) -> Float {
+        let world = floorNode.simdConvertPosition(floorPoint, to: nil)
+        return -cameraNode.simdConvertPosition(world, from: nil).z
     }
 
     /// Punto del pavimento (nelle coordinate del pavimento) colpito dal raggio, se c'è.
