@@ -142,9 +142,10 @@ final class CreatureWorld {
         creature.root.simdPosition = SIMD3(p.x, 0, p.z)
         // Più è vicino, più è piccolo: così a schermo ha sempre una grandezza simile
         setCreatureScale(distance)
-        let half = max(0.12, distance * 0.7)
+        // Può muoversi su quasi tutto il pavimento inquadrato
+        let half = max(0.15, distance * 1.1)
         creature.bounds = (minX: p.x - half, maxX: p.x + half,
-                           minZ: p.z - distance * 0.6, maxZ: p.z + distance * 0.25)
+                           minZ: p.z - distance * 1.2, maxZ: p.z + distance * 0.5)
         creature.root.isHidden = false
         creature.hop()
 
