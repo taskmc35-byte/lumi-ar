@@ -275,12 +275,15 @@ final class GameViewController: UIViewController {
         lastFinger = finger
         lastFingerTime = now
 
-        let distance = hypot(finger.x - creatureOnScreen.x, finger.y - creatureOnScreen.y)
-        if distance < reach {
+        // La mano "tocca" Lumì se la punta del dito o il palmo sono sopra di lui
+        let palm = viewPoint(sample.palm, bufferSize: sample.bufferSize)
+        let distance = min(hypot(finger.x - creatureOnScreen.x, finger.y - creatureOnScreen.y),
+                           hypot(palm.x - creatureOnScreen.x, palm.y - creatureOnScreen.y))
+        if distance < reach * 1.2 {
             if speed > 260 {
-                creature.receiveTickle(0.25)
-            } else if sample.isOpen {
-                creature.receivePet(0.15)
+                creature.receiveTickle(0.25)      // movimento veloce: solletico
+            } else if speed > 12 || sample.isOpen {
+                creature.receivePet(0.18)         // movimento lento: carezza
             }
         }
     }
