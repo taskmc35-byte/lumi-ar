@@ -18,8 +18,11 @@ final class GameViewController: UIViewController {
     private var lastFinger: CGPoint?
     private var lastFingerTime: CFTimeInterval = 0
     private var cameraReady = false
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservers: [NSKeyValueObservation] = []
 
     override var prefersStatusBarHidden: Bool { true }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -115,14 +118,31 @@ final class GameViewController: UIViewController {
         let layer = AVCaptureVideoPreviewLayer(session: camera.session)
         layer.videoGravity = .resizeAspectFill
         layer.frame = view.bounds
-        if let connection = layer.connection, connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90
-        }
         view.layer.insertSublayer(layer, at: 0)
         previewLayer = layer
+        followDeviceRotation(previewLayer: layer)
         cameraReady = true
         showMessage(nil)
         camera.start()
+    }
+
+    /// Tiene l'immagine sempre dritta (orizzonte in piano), in qualunque verso sia girato il telefono.
+    private func followDeviceRotation(previewLayer layer: AVCaptureVideoPreviewLayer) {
+        guard let device = camera.device else { return }
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        rotationCoordinator = coordinator
+        rotationObservers = [
+            coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak layer] c, _ in
+                let angle = c.videoRotationAngleForHorizonLevelPreview
+                DispatchQueue.main.async {
+                    guard let connection = layer?.connection, connection.isVideoRotationAngleSupported(angle) else { return }
+                    connection.videoRotationAngle = angle
+                }
+            },
+            coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] c, _ in
+                self?.camera.setFrameRotation(c.videoRotationAngleForHorizonLevelCapture)
+            }
+        ]
     }
 
     private func showMessage(_ text: String?) {
