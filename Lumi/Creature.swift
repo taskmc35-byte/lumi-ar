@@ -23,6 +23,9 @@ final class Creature {
     var lookTarget: SIMD3<Float>?
     var defaultLook = SIMD3<Float>(0, 0.3, 1)
 
+    /// Controllo esterno: il punto di arrivo è davvero pavimento? (usa il sensore di profondità)
+    var isWalkable: ((SIMD3<Float>) -> Bool)?
+
     /// Limiti del "pavimento" su cui può muoversi.
     var bounds = (minX: Float(-0.22), maxX: Float(0.22), minZ: Float(-0.25), maxZ: Float(0.15))
 
@@ -196,6 +199,7 @@ final class Creature {
         }
         let clamped = SIMD3<Float>(min(max(target.x, bounds.minX), bounds.maxX), 0,
                                    min(max(target.z, bounds.minZ), bounds.maxZ))
+        if let isWalkable, !isWalkable(clamped) { return }
         walkTarget = clamped
         if state != .tickled { state = .walking }
         idleTime = 0
