@@ -24,7 +24,7 @@ final class GameViewController: UIViewController {
     private var cameraReady = false
     private var cameraPitch: Float = 0
     private var lastPalm: CGPoint?
-    private var patArmedUntil: CFTimeInterval = 0
+    private var palmHistory: [(time: CFTimeInterval, point: CGPoint)] = []
     private var lastPatTime: CFTimeInterval = 0
     private var pinchStartScale: Float = 1
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
@@ -294,8 +294,13 @@ final class GameViewController: UIViewController {
         guard let sample = result else {
             fingerDot.isHidden = true
             creature.lookTarget = nil
+            // La mano sparisce subito dopo essere scesa veloce: spesso è proprio il battito a terra
+            if world.isPlaced, let palm = lastPalm, recentDownTravel(now: CACurrentMediaTime(), to: palm) {
+                handlePat(at: palm, now: CACurrentMediaTime())
+            }
             lastFinger = nil
             lastPalm = nil
+            palmHistory.removeAll()
             return
         }
 
@@ -333,12 +338,12 @@ final class GameViewController: UIViewController {
         lastPalm = palm
         lastFingerTime = now
 
-        // Battere la mano a terra: la mano scende veloce e poi si ferma
-        if palmDownSpeed > 350 {
-            patArmedUntil = now + 0.4
-        } else if now < patArmedUntil && abs(palmDownSpeed) < 90 {
-            patArmedUntil = 0
-            handlePat(at: palm, creatureOnScreen: creatureOnScreen, reach: reach, now: now)
+        // Battere la mano a terra: la mano è scesa di un bel tratto in poco tempo e ora rallenta
+        palmHistory.append((time: now, point: palm))
+        palmHistory.removeAll { now - $0.time > 0.5 }
+        let farFromLumi = hypot(palm.x - creatureOnScreen.x, palm.y - creatureOnScreen.y) > reach * 1.3
+        if farFromLumi, palmDownSpeed < 150, recentDownTravel(now: now, to: palm) {
+            handlePat(at: palm, now: now)
         }
 
         // La mano "tocca" Lumì se la punta del dito o il palmo sono sopra di lui
@@ -353,22 +358,27 @@ final class GameViewController: UIViewController {
         }
     }
 
+    /// Negli ultimi 0,35 secondi il palmo è sceso di almeno il 6% dell'altezza dello schermo?
+    private func recentDownTravel(now: CFTimeInterval, to palm: CGPoint) -> Bool {
+        guard let start = palmHistory.first(where: { now - $0.time <= 0.35 }) else { return false }
+        return palm.y - start.point.y > sceneView.bounds.height * 0.06
+    }
+
     /// La mano ha battuto sul pavimento: Lumì corre lì, come in EyePet.
-    private func handlePat(at point: CGPoint, creatureOnScreen: CGPoint, reach: CGFloat, now: CFTimeInterval) {
-        guard now - lastPatTime > 0.8 else { return }
-        // Vicino a Lumì è una carezza, non un richiamo
-        guard hypot(point.x - creatureOnScreen.x, point.y - creatureOnScreen.y) > reach * 1.3 else { return }
+    private func handlePat(at point: CGPoint, now: CFTimeInterval) {
+        guard now - lastPatTime > 0.7 else { return }
 
         let r = ray(through: point)
         guard let hit = world.floorPoint(origin: r.origin, direction: r.direction) else { return }
 
-        // Se la profondità è disponibile, la mano deve essere davvero sul pavimento, non a mezz'aria
+        // Se la profondità è disponibile, la mano non deve essere a mezz'aria lontano dal pavimento
         if let measured = occlusion.depth(atScreen: point, viewSize: sceneView.bounds.size) {
             let expected = world.depthOf(floorPoint: hit)
-            guard abs(measured - expected) < 0.3 else { return }
+            guard abs(measured - expected) < max(0.12, expected * 0.6) else { return }
         }
 
         lastPatTime = now
+        palmHistory.removeAll()
         world.showPat(at: hit)
         world.creature.hop()
         world.creature.walk(to: hit)
