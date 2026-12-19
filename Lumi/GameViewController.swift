@@ -26,6 +26,7 @@ final class GameViewController: UIViewController {
     private var lastPalm: CGPoint?
     private var patArmedUntil: CFTimeInterval = 0
     private var lastPatTime: CFTimeInterval = 0
+    private var pinchStartScale: Float = 1
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservers: [NSKeyValueObservation] = []
 
@@ -53,8 +54,7 @@ final class GameViewController: UIViewController {
         fingerDot.fillColor = UIColor(red: 0.5, green: 1, blue: 0.93, alpha: 0.55).cgColor
         fingerDot.strokeColor = UIColor.white.withAlphaComponent(0.8).cgColor
         fingerDot.lineWidth = 2
-        fingerDot.isHidden = true
-        view.layer.addSublayer(fingerDot)
+        fingerDot.isHidden = true   // segno di debug: non viene mostrato
 
         messageLabel.textColor = .white
         messageLabel.font = .systemFont(ofSize: 20, weight: .semibold)
@@ -79,6 +79,10 @@ final class GameViewController: UIViewController {
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
         hold.minimumPressDuration = 0.6
         sceneView.addGestureRecognizer(hold)
+
+        // Pizzico con due dita: Lumì più grande o più piccolo
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        sceneView.addGestureRecognizer(pinch)
 
         occlusionMask.contentsGravity = .resize
         occlusionMask.magnificationFilter = .linear
@@ -203,7 +207,7 @@ final class GameViewController: UIViewController {
         updateCameraPitch(dt: dt)
         world.creature.update(dt: dt)
         // Margine: Lumì è spesso circa 15 cm, il pavimento sotto di lui non deve coprirlo
-        occlusion.setCreatureDepth(world.creatureDepth - 0.07)
+        occlusion.setCreatureDepth(world.creatureDepth - (0.07 * world.creatureScale + 0.02))
     }
 
     // MARK: - Profondità: le cose più vicine coprono Lumì
@@ -260,10 +264,26 @@ final class GameViewController: UIViewController {
 
     private func placeCreature(at point: CGPoint, direction: SIMD3<Float>) {
         let depth = occlusion.depth(atScreen: point, viewSize: sceneView.bounds.size)
-        if world.place(alongRay: direction, measuredDepth: depth) {
-            showMessage(nil)
+        if let distance = world.place(alongRay: direction, measuredDepth: depth) {
+            let text = String(format: "Lumì è a %.0f cm", distance * 100)
+            showMessage(text)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                if self?.messageLabel.text == text { self?.showMessage(nil) }
+            }
         } else {
             showMessage("Tocca un punto del pavimento,\nnella parte bassa dell'immagine")
+        }
+    }
+
+    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+        guard world.isPlaced else { return }
+        switch gesture.state {
+        case .began:
+            pinchStartScale = world.creatureScale
+        case .changed:
+            world.setCreatureScale(pinchStartScale * Float(gesture.scale))
+        default:
+            break
         }
     }
 
@@ -280,16 +300,12 @@ final class GameViewController: UIViewController {
         }
 
         let finger = viewPoint(sample.indexTip, bufferSize: sample.bufferSize)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fingerDot.position = finger
-        fingerDot.isHidden = false
-        CATransaction.commit()
 
         guard world.isPlaced else { return }
 
         // Dove si trova Lumì sullo schermo
-        let center = creature.root.simdWorldPosition + SIMD3<Float>(0, 0.09, 0)
+        let size = world.creatureScale
+        let center = creature.root.simdWorldPosition + SIMD3<Float>(0, 0.09 * size, 0)
         let projected = sceneView.projectPoint(SCNVector3(center))
         let creatureOnScreen = CGPoint(x: CGFloat(projected.x), y: CGFloat(projected.y))
 
@@ -299,7 +315,7 @@ final class GameViewController: UIViewController {
         creature.noticeHand()
 
         // Grandezza di Lumì sullo schermo, per capire se la mano lo "tocca"
-        let side = sceneView.projectPoint(SCNVector3(center + SIMD3<Float>(0.1, 0, 0)))
+        let side = sceneView.projectPoint(SCNVector3(center + SIMD3<Float>(0.1 * size, 0, 0)))
         let reach = max(50, hypot(CGFloat(side.x) - creatureOnScreen.x, CGFloat(side.y) - creatureOnScreen.y))
 
         let now = CACurrentMediaTime()
