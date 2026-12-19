@@ -23,6 +23,9 @@ final class GameViewController: UIViewController {
     private var lastFingerTime: CFTimeInterval = 0
     private var cameraReady = false
     private var cameraPitch: Float = 0
+    private var lastPalm: CGPoint?
+    private var patArmedUntil: CFTimeInterval = 0
+    private var lastPatTime: CFTimeInterval = 0
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservers: [NSKeyValueObservation] = []
 
@@ -272,6 +275,7 @@ final class GameViewController: UIViewController {
             fingerDot.isHidden = true
             creature.lookTarget = nil
             lastFinger = nil
+            lastPalm = nil
             return
         }
 
@@ -299,15 +303,29 @@ final class GameViewController: UIViewController {
         let reach = max(50, hypot(CGFloat(side.x) - creatureOnScreen.x, CGFloat(side.y) - creatureOnScreen.y))
 
         let now = CACurrentMediaTime()
+        let palm = viewPoint(sample.palm, bufferSize: sample.bufferSize)
+        let elapsed = CGFloat(max(0.001, now - lastFingerTime))
         var speed: CGFloat = 0
+        var palmDownSpeed: CGFloat = 0
         if let last = lastFinger {
-            speed = hypot(finger.x - last.x, finger.y - last.y) / CGFloat(max(0.001, now - lastFingerTime))
+            speed = hypot(finger.x - last.x, finger.y - last.y) / elapsed
+        }
+        if let last = lastPalm {
+            palmDownSpeed = (palm.y - last.y) / elapsed   // positivo = la mano scende
         }
         lastFinger = finger
+        lastPalm = palm
         lastFingerTime = now
 
+        // Battere la mano a terra: la mano scende veloce e poi si ferma
+        if palmDownSpeed > 350 {
+            patArmedUntil = now + 0.4
+        } else if now < patArmedUntil && abs(palmDownSpeed) < 90 {
+            patArmedUntil = 0
+            handlePat(at: palm, creatureOnScreen: creatureOnScreen, reach: reach, now: now)
+        }
+
         // La mano "tocca" Lumì se la punta del dito o il palmo sono sopra di lui
-        let palm = viewPoint(sample.palm, bufferSize: sample.bufferSize)
         let distance = min(hypot(finger.x - creatureOnScreen.x, finger.y - creatureOnScreen.y),
                            hypot(palm.x - creatureOnScreen.x, palm.y - creatureOnScreen.y))
         if distance < reach * 1.2 {
@@ -317,6 +335,27 @@ final class GameViewController: UIViewController {
                 creature.receivePet(0.18)         // movimento lento: carezza
             }
         }
+    }
+
+    /// La mano ha battuto sul pavimento: Lumì corre lì, come in EyePet.
+    private func handlePat(at point: CGPoint, creatureOnScreen: CGPoint, reach: CGFloat, now: CFTimeInterval) {
+        guard now - lastPatTime > 0.8 else { return }
+        // Vicino a Lumì è una carezza, non un richiamo
+        guard hypot(point.x - creatureOnScreen.x, point.y - creatureOnScreen.y) > reach * 1.3 else { return }
+
+        let r = ray(through: point)
+        guard let hit = world.floorPoint(origin: r.origin, direction: r.direction) else { return }
+
+        // Se la profondità è disponibile, la mano deve essere davvero sul pavimento, non a mezz'aria
+        if let measured = occlusion.depth(atScreen: point, viewSize: sceneView.bounds.size) {
+            let expected = world.depthOf(floorPoint: hit)
+            guard abs(measured - expected) < 0.3 else { return }
+        }
+
+        lastPatTime = now
+        world.showPat(at: hit)
+        world.creature.hop()
+        world.creature.walk(to: hit)
     }
 
     /// Converte un punto Vision (normalizzato, origine in basso) in un punto dello schermo,
