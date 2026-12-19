@@ -60,8 +60,37 @@ final class CreatureWorld {
         scene.rootNode.addChildNode(ambientNode)
 
         floorNode.addChildNode(creature.root)
+        creature.root.addChildNode(Self.makeBlobShadow())
         creature.root.isHidden = true
         creature.defaultLook = .zero   // la telecamera, cioè chi gioca
+    }
+
+    /// Ombra morbida sotto Lumì: un disco sfumato appoggiato sul pavimento che lo segue sempre.
+    private static func makeBlobShadow() -> SCNNode {
+        let size = CGSize(width: 128, height: 128)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            let colors = [UIColor(white: 0, alpha: 0.55).cgColor, UIColor(white: 0, alpha: 0).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                ctx.cgContext.drawRadialGradient(gradient, startCenter: c, startRadius: 0,
+                                                 endCenter: c, endRadius: size.width / 2, options: [])
+            }
+        }
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = image
+        material.isDoubleSided = true
+        material.writesToDepthBuffer = false
+        material.blendMode = .alpha
+
+        let plane = SCNPlane(width: 0.2, height: 0.24)
+        plane.materials = [material]
+        let node = SCNNode(geometry: plane)
+        node.simdEulerAngles = SIMD3(-.pi / 2, 0, 0)
+        node.simdPosition = SIMD3(0, 0.002, -0.01)
+        node.castsShadow = false
+        node.renderingOrder = -1
+        return node
     }
 
     func setFieldOfView(_ degrees: Float) {
