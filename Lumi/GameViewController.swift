@@ -27,6 +27,7 @@ final class GameViewController: UIViewController {
     private var palmHistory: [(time: CFTimeInterval, point: CGPoint)] = []
     private var lastPatTime: CFTimeInterval = 0
     private var pinchStartScale: Float = 1
+    private var lastFloorRefine: CFTimeInterval = 0
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservers: [NSKeyValueObservation] = []
 
@@ -87,6 +88,11 @@ final class GameViewController: UIViewController {
         occlusionMask.contentsGravity = .resize
         occlusionMask.magnificationFilter = .linear
         occlusionMask.minificationFilter = .linear
+
+        // Lumì va solo dove il sensore vede davvero pavimento
+        world.creature.isWalkable = { [weak self] target in
+            self?.isFloor(at: target) ?? true
+        }
 
         camera.onFrame = { [weak self] buffer in
             guard let self, let result = self.hands.process(buffer) else { return }
@@ -208,6 +214,56 @@ final class GameViewController: UIViewController {
         world.creature.update(dt: dt)
         // Margine: Lumì è spesso circa 15 cm, il pavimento sotto di lui non deve coprirlo
         occlusion.setCreatureDepth(world.creatureDepth - (0.07 * world.creatureScale + 0.02))
+
+        // Due volte al secondo rimisuro il pavimento sotto Lumì
+        if world.isPlaced, now - lastFloorRefine > 0.5 {
+            lastFloorRefine = now
+            let feet = sceneView.projectPoint(SCNVector3(world.creature.root.simdWorldPosition))
+            if let floorY = measuredFloorHeight(around: CGPoint(x: CGFloat(feet.x), y: CGFloat(feet.y) + 8), spread: 0.6) {
+                world.refineFloor(measuredHeight: floorY)
+            }
+        }
+    }
+
+    // MARK: - Pavimento misurato col sensore TrueDepth
+
+    /// Punto 3D reale (nel mondo) visto in un punto dello schermo, se il sensore lo misura.
+    private func measuredPoint(atScreen p: CGPoint) -> SIMD3<Float>? {
+        guard sceneView.bounds.contains(p),
+              let depth = occlusion.depth(atScreen: p, viewSize: sceneView.bounds.size) else { return nil }
+        let r = ray(through: p)
+        let along = simd_dot(r.direction, world.cameraNode.simdWorldFront)
+        guard along > 0.2 else { return nil }
+        return r.origin + r.direction * (depth / along)
+    }
+
+    /// Altezza del pavimento attorno a un punto dello schermo: misura una griglia di punti
+    /// e prende un valore basso ma robusto (il pavimento è la superficie più in basso).
+    private func measuredFloorHeight(around point: CGPoint, spread: CGFloat = 1) -> Float? {
+        let w = sceneView.bounds.width * 0.03 * spread
+        let h = sceneView.bounds.height * 0.04 * spread
+        var heights: [Float] = []
+        for gx in -4...4 {
+            for gy in -2...2 {
+                let p = CGPoint(x: point.x + CGFloat(gx) * w, y: point.y + CGFloat(gy) * h)
+                if let hit = measuredPoint(atScreen: p) { heights.append(hit.y) }
+            }
+        }
+        guard heights.count >= 8 else { return nil }
+        heights.sort()
+        return heights[heights.count * 35 / 100]
+    }
+
+    /// C'è davvero pavimento in questo punto? Se il sensore vede qualcosa molto più lontano
+    /// (il bordo del tavolo, un buco) Lumì non ci va.
+    private func isFloor(at floorPoint: SIMD3<Float>) -> Bool {
+        let worldPoint = world.worldPoint(fromFloor: floorPoint)
+        let projected = sceneView.projectPoint(SCNVector3(worldPoint))
+        let screen = CGPoint(x: CGFloat(projected.x), y: CGFloat(projected.y))
+        guard sceneView.bounds.insetBy(dx: 20, dy: 20).contains(screen) else { return false }
+        guard let measured = occlusion.depth(atScreen: screen, viewSize: sceneView.bounds.size) else { return true }
+        let expected = world.depthOf(floorPoint: floorPoint)
+        return measured < expected * 1.25 + 0.04
     }
 
     // MARK: - Profondità: le cose più vicine coprono Lumì
@@ -263,9 +319,10 @@ final class GameViewController: UIViewController {
     }
 
     private func placeCreature(at point: CGPoint, direction: SIMD3<Float>) {
-        let depth = occlusion.depth(atScreen: point, viewSize: sceneView.bounds.size)
-        if let distance = world.place(alongRay: direction, measuredDepth: depth) {
-            let text = String(format: "Lumì è a %.0f cm", distance * 100)
+        let floorY = measuredFloorHeight(around: point)
+        if let distance = world.place(alongRay: direction, measuredFloorHeight: floorY) {
+            let source = floorY != nil ? "pavimento misurato" : "pavimento stimato"
+            let text = String(format: "Lumì è a %.0f cm · %@", distance * 100, source)
             showMessage(text)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
                 if self?.messageLabel.text == text { self?.showMessage(nil) }
