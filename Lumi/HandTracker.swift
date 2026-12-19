@@ -11,8 +11,8 @@ struct HandSample {
     var bufferSize: CGSize
 }
 
-/// Riconosce una mano davanti alla fotocamera, circa 15 volte al secondo
-/// per restare leggero anche sull'iPhone 14 Pro.
+/// Riconosce una mano davanti alla fotocamera a ogni fotogramma (circa 30 volte al secondo),
+/// così i gesti veloci come battere a terra non vengono persi.
 final class HandTracker {
     private let request: VNDetectHumanHandPoseRequest = {
         let request = VNDetectHumanHandPoseRequest()
@@ -25,7 +25,6 @@ final class HandTracker {
     /// Altrimenti restituisce `.some(nil)` se non c'è nessuna mano, o la lettura della mano.
     func process(_ sampleBuffer: CMSampleBuffer) -> HandSample?? {
         frameCounter += 1
-        guard frameCounter % 2 == 0 else { return nil }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
 
         let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer),
