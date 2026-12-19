@@ -9,6 +9,8 @@ final class GameViewController: UIViewController {
     private let hands = HandTracker()
     private let world = CreatureWorld()
     private let motion = CMMotionManager()
+    private let occlusion = DepthOcclusion()
+    private let occlusionMask = CALayer()
 
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private let sceneView = SCNView()
@@ -75,9 +77,19 @@ final class GameViewController: UIViewController {
         hold.minimumPressDuration = 0.6
         sceneView.addGestureRecognizer(hold)
 
+        occlusionMask.contentsGravity = .resize
+        occlusionMask.magnificationFilter = .linear
+        occlusionMask.minificationFilter = .linear
+
         camera.onFrame = { [weak self] buffer in
             guard let self, let result = self.hands.process(buffer) else { return }
             DispatchQueue.main.async { self.handle(result) }
+        }
+        camera.onDepth = { [weak self] depth in
+            guard let self, let mask = self.occlusion.process(depth) else { return }
+            let mapSize = CGSize(width: CVPixelBufferGetWidth(depth.depthDataMap),
+                                 height: CVPixelBufferGetHeight(depth.depthDataMap))
+            DispatchQueue.main.async { self.applyOcclusion(mask, mapSize: mapSize) }
         }
     }
 
@@ -187,6 +199,23 @@ final class GameViewController: UIViewController {
         lastTick = now
         updateCameraPitch(dt: dt)
         world.creature.update(dt: dt)
+        // Margine: Lumì è spesso circa 15 cm, il pavimento sotto di lui non deve coprirlo
+        occlusion.setCreatureDepth(world.creatureDepth - 0.07)
+    }
+
+    // MARK: - Profondità: le cose più vicine coprono Lumì
+
+    private func applyOcclusion(_ mask: CGImage, mapSize: CGSize) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if sceneView.layer.mask == nil { sceneView.layer.mask = occlusionMask }
+        let bounds = sceneView.bounds.size
+        let scale = max(bounds.width / mapSize.width, bounds.height / mapSize.height)
+        let drawn = CGSize(width: mapSize.width * scale, height: mapSize.height * scale)
+        occlusionMask.frame = CGRect(x: (bounds.width - drawn.width) / 2, y: (bounds.height - drawn.height) / 2,
+                                     width: drawn.width, height: drawn.height)
+        occlusionMask.contents = mask
+        CATransaction.commit()
     }
 
     /// La fotocamera frontale guarda verso chi gioca (asse z dello schermo).
@@ -212,7 +241,7 @@ final class GameViewController: UIViewController {
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         let r = ray(through: gesture.location(in: sceneView))
         guard world.isPlaced else {
-            placeCreature(direction: r.direction)
+            placeCreature(at: gesture.location(in: sceneView), direction: r.direction)
             return
         }
         guard let hit = world.floorPoint(origin: r.origin, direction: r.direction) else { return }
@@ -222,11 +251,13 @@ final class GameViewController: UIViewController {
 
     @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
-        placeCreature(direction: ray(through: gesture.location(in: sceneView)).direction)
+        let p = gesture.location(in: sceneView)
+        placeCreature(at: p, direction: ray(through: p).direction)
     }
 
-    private func placeCreature(direction: SIMD3<Float>) {
-        if world.place(alongRay: direction) {
+    private func placeCreature(at point: CGPoint, direction: SIMD3<Float>) {
+        let depth = occlusion.depth(atScreen: point, viewSize: sceneView.bounds.size)
+        if world.place(alongRay: direction, measuredDepth: depth) {
             showMessage(nil)
         } else {
             showMessage("Tocca un punto del pavimento,\nnella parte bassa dell'immagine")
