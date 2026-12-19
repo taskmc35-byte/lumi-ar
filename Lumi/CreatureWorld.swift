@@ -15,7 +15,12 @@ final class CreatureWorld {
     private(set) var isPlaced = false
 
     /// Distanza a cui compare Lumì lungo il punto toccato, in metri (se la profondità non è disponibile).
-    private let placementDistance: Float = 1.0
+    private let placementDistance: Float = 0.3
+    /// Distanze accettate per la profondità misurata: si gioca vicino alla fotocamera.
+    private let placementRange: ClosedRange<Float> = 0.15...0.6
+
+    /// Grandezza di Lumì (1 = circa 16 cm di lunghezza). Si regola col pizzico.
+    private(set) var creatureScale: Float = 1
 
     init() {
         scene.background.contents = UIColor.clear
@@ -107,29 +112,39 @@ final class CreatureWorld {
     /// Distanza di Lumì dalla fotocamera lungo l'asse di ripresa (per capire cosa lo copre).
     var creatureDepth: Float {
         guard isPlaced else { return .infinity }
-        let center = creature.root.simdWorldPosition + SIMD3<Float>(0, 0.08, 0)
+        let center = creature.root.simdWorldPosition + SIMD3<Float>(0, 0.08 * creatureScale, 0)
         return -cameraNode.simdConvertPosition(center, from: nil).z
+    }
+
+    func setCreatureScale(_ scale: Float) {
+        creatureScale = min(1.2, max(0.12, scale))
+        creature.root.simdScale = SIMD3(repeating: creatureScale)
     }
 
     /// Fissa il pavimento passando per il punto toccato e ci mette Lumì.
     /// `direction` è la direzione (nel mondo) del raggio che parte dalla fotocamera.
     /// `measuredDepth` è la profondità reale misurata in quel punto (TrueDepth), se disponibile.
-    /// Restituisce false se il punto è sopra l'orizzonte (non può essere pavimento).
+    /// Restituisce la distanza a cui è stato messo Lumì, oppure nil se il punto è sopra
+    /// l'orizzonte (non può essere pavimento).
     @discardableResult
-    func place(alongRay direction: SIMD3<Float>, measuredDepth: Float? = nil) -> Bool {
+    func place(alongRay direction: SIMD3<Float>, measuredDepth: Float? = nil) -> Float? {
         let dir = simd_normalize(direction)
-        guard dir.y < -0.05 else { return false }
+        guard dir.y < -0.05 else { return nil }
 
         var distance = placementDistance
         if let depth = measuredDepth {
             // La profondità è misurata lungo l'asse di ripresa: la riporto lungo il raggio
             let along = simd_dot(dir, cameraNode.simdWorldFront)
-            if along > 0.2 { distance = min(4, max(0.3, depth / along)) }
+            if along > 0.2, placementRange.contains(depth / along) { distance = depth / along }
         }
         let p = dir * distance
         floorNode.simdPosition = SIMD3(0, p.y, 0)
         creature.root.simdPosition = SIMD3(p.x, 0, p.z)
-        creature.bounds = (minX: p.x - 0.8, maxX: p.x + 0.8, minZ: p.z - 0.6, maxZ: p.z + 0.4)
+        // Più è vicino, più è piccolo: così a schermo ha sempre una grandezza simile
+        setCreatureScale(distance)
+        let half = max(0.12, distance * 0.7)
+        creature.bounds = (minX: p.x - half, maxX: p.x + half,
+                           minZ: p.z - distance * 0.6, maxZ: p.z + distance * 0.25)
         creature.root.isHidden = false
         creature.hop()
 
@@ -137,7 +152,7 @@ final class CreatureWorld {
         keyNode.simdLook(at: p)
 
         isPlaced = true
-        return true
+        return distance
     }
 
     /// Piccola onda sul pavimento nel punto in cui si batte la mano.
@@ -149,9 +164,10 @@ final class CreatureWorld {
         ring.materials = [material]
         let node = SCNNode(geometry: ring)
         node.simdPosition = SIMD3(floorPoint.x, 0.004, floorPoint.z)
+        node.simdScale = SIMD3(repeating: creatureScale)
         floorNode.addChildNode(node)
         node.runAction(.sequence([
-            .group([.scale(to: 3.5, duration: 0.6), .fadeOut(duration: 0.6)]),
+            .group([.scale(to: CGFloat(3.5 * creatureScale), duration: 0.6), .fadeOut(duration: 0.6)]),
             .removeFromParentNode()
         ]))
     }
