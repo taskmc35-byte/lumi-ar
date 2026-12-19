@@ -1,12 +1,14 @@
 import UIKit
 import AVFoundation
 import SceneKit
+import CoreMotion
 import simd
 
 final class GameViewController: UIViewController {
     private let camera = CameraController()
     private let hands = HandTracker()
     private let world = CreatureWorld()
+    private let motion = CMMotionManager()
 
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private let sceneView = SCNView()
@@ -18,8 +20,11 @@ final class GameViewController: UIViewController {
     private var lastFinger: CGPoint?
     private var lastFingerTime: CFTimeInterval = 0
     private var cameraReady = false
+    private var cameraPitch: Float = 0
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservers: [NSKeyValueObservation] = []
+
+    private let placeHint = "Appoggia il telefono e tocca il pavimento\ndove vuoi far comparire Lumì"
 
     override var prefersStatusBarHidden: Bool { true }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
@@ -47,19 +52,28 @@ final class GameViewController: UIViewController {
         view.layer.addSublayer(fingerDot)
 
         messageLabel.textColor = .white
-        messageLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        messageLabel.font = .systemFont(ofSize: 20, weight: .semibold)
         messageLabel.numberOfLines = 0
         messageLabel.textAlignment = .center
+        messageLabel.layer.shadowColor = UIColor.black.cgColor
+        messageLabel.layer.shadowOpacity = 0.7
+        messageLabel.layer.shadowRadius = 4
+        messageLabel.layer.shadowOffset = .zero
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(messageLabel)
         NSLayoutConstraint.activate([
             messageLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            messageLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            messageLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48)
+            messageLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 40),
+            messageLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -96)
         ])
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         sceneView.addGestureRecognizer(tap)
+
+        // Tenere premuto: riposiziona Lumì e il pavimento
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.6
+        sceneView.addGestureRecognizer(hold)
 
         camera.onFrame = { [weak self] buffer in
             guard let self, let result = self.hands.process(buffer) else { return }
@@ -70,6 +84,10 @@ final class GameViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         UIApplication.shared.isIdleTimerDisabled = true
+        if motion.isDeviceMotionAvailable {
+            motion.deviceMotionUpdateInterval = 1.0 / 30.0
+            motion.startDeviceMotionUpdates()
+        }
         startDisplayLink()
         requestCamera()
     }
@@ -77,6 +95,7 @@ final class GameViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         UIApplication.shared.isIdleTimerDisabled = false
+        motion.stopDeviceMotionUpdates()
         displayLink?.invalidate()
         displayLink = nil
         camera.stop()
@@ -115,6 +134,8 @@ final class GameViewController: UIViewController {
             showMessage("Fotocamera frontale non disponibile.")
             return
         }
+        world.setFieldOfView(camera.horizontalFieldOfView)
+
         let layer = AVCaptureVideoPreviewLayer(session: camera.session)
         layer.videoGravity = .resizeAspectFill
         layer.frame = view.bounds
@@ -122,7 +143,7 @@ final class GameViewController: UIViewController {
         previewLayer = layer
         followDeviceRotation(previewLayer: layer)
         cameraReady = true
-        showMessage(nil)
+        showMessage(world.isPlaced ? nil : placeHint)
         camera.start()
     }
 
@@ -164,22 +185,52 @@ final class GameViewController: UIViewController {
         let now = CACurrentMediaTime()
         let dt = Float(min(0.05, now - lastTick))
         lastTick = now
+        updateCameraPitch(dt: dt)
         world.creature.update(dt: dt)
     }
 
-    // MARK: - Tocco: Lumì corre dove tocchi il pavimento
+    /// La fotocamera frontale guarda verso chi gioca (asse z dello schermo).
+    /// La sua inclinazione sull'orizzonte si ricava dalla gravità.
+    private func updateCameraPitch(dt: Float) {
+        guard let g = motion.deviceMotion?.gravity else { return }
+        let length = sqrt(g.x * g.x + g.y * g.y + g.z * g.z)
+        guard length > 0.1 else { return }
+        let pitch = Float(-asin(max(-1, min(1, g.z / length))))
+        cameraPitch += (pitch - cameraPitch) * min(1, dt * 5)
+        world.setCameraPitch(cameraPitch)
+    }
+
+    // MARK: - Tocchi
+
+    /// Raggio che parte dalla fotocamera e passa per un punto dello schermo.
+    private func ray(through p: CGPoint) -> (origin: SIMD3<Float>, direction: SIMD3<Float>) {
+        let near = SIMD3<Float>(sceneView.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 0)))
+        let far = SIMD3<Float>(sceneView.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 1)))
+        return (near, simd_normalize(far - near))
+    }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        let p = gesture.location(in: sceneView)
-        let near = sceneView.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 0))
-        let far = sceneView.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 1))
-        let a = SIMD3<Float>(near), b = SIMD3<Float>(far)
-        guard abs(b.y - a.y) > 0.0001 else { return }
-        let t = -a.y / (b.y - a.y)
-        guard t > 0 else { return }
-        let hit = a + (b - a) * t
+        let r = ray(through: gesture.location(in: sceneView))
+        guard world.isPlaced else {
+            placeCreature(direction: r.direction)
+            return
+        }
+        guard let hit = world.floorPoint(origin: r.origin, direction: r.direction) else { return }
         world.creature.hop()
         world.creature.walk(to: hit)
+    }
+
+    @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        placeCreature(direction: ray(through: gesture.location(in: sceneView)).direction)
+    }
+
+    private func placeCreature(direction: SIMD3<Float>) {
+        if world.place(alongRay: direction) {
+            showMessage(nil)
+        } else {
+            showMessage("Tocca un punto del pavimento,\nnella parte bassa dell'immagine")
+        }
     }
 
     // MARK: - Mani
@@ -200,8 +251,10 @@ final class GameViewController: UIViewController {
         fingerDot.isHidden = false
         CATransaction.commit()
 
+        guard world.isPlaced else { return }
+
         // Dove si trova Lumì sullo schermo
-        let center = creature.root.simdPosition + SIMD3<Float>(0, 0.09, 0)
+        let center = creature.root.simdWorldPosition + SIMD3<Float>(0, 0.09, 0)
         let projected = sceneView.projectPoint(SCNVector3(center))
         let creatureOnScreen = CGPoint(x: CGFloat(projected.x), y: CGFloat(projected.y))
 
