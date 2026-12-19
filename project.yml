@@ -21,7 +21,8 @@ targets:
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
         UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationLandscapeLeft
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.novaproject.lumi
