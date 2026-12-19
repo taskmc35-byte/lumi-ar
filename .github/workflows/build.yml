@@ -1,0 +1,42 @@
+name: Compila IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installa XcodeGen
+        run: brew install xcodegen
+
+      - name: Genera il progetto Xcode
+        run: xcodegen generate
+
+      - name: Compila (senza firma)
+        run: |
+          xcodebuild \
+            -project Lumi.xcodeproj \
+            -target Lumi \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Crea il file IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/Lumi.app Payload/
+          zip -qry Lumi.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lumi-ipa
+          path: Lumi.ipa
+          retention-days: 30
